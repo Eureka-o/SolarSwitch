@@ -1,0 +1,50 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --verbose
+      - name: Build release binary
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $makensis /V2 /DOUT_FILE="$PWD\dist\AutoDarkModeLite-Setup.exe" "installer\AutoDarkModeLite.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Show artifact size
+        shell: pwsh
+        run: Get-Item target/x86_64-pc-windows-msvc/release/AutoDarkModeLite.exe, dist/AutoDarkModeLite-Setup.exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoDarkModeLite-win-x64
+          path: |
+            target/x86_64-pc-windows-msvc/release/AutoDarkModeLite.exe
+            dist/AutoDarkModeLite-Setup.exe
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            target/x86_64-pc-windows-msvc/release/AutoDarkModeLite.exe
+            dist/AutoDarkModeLite-Setup.exe
