@@ -141,6 +141,7 @@ New-Item -ItemType Directory -Force dist | Out-Null
 
 ---
 
-## 许可证
+## 许可证与代码签名政策
 
-本项目基于 [MIT License](LICENSE) 开源。
+- 本项目基于 [MIT License](LICENSE) 开源。
+- 代码签名政策见 [SIGNING.md](SIGNING.md)（计划通过 [SignPath Foundation](https://signpath.org) 为 GitHub Actions 公开构建提供免费开源代码签名；未正式获批前，Release 产物暂为未签名版本）。
