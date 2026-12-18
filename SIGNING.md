@@ -9,8 +9,9 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 ## Scope & Build Pipeline
 
 - Only release binaries built transparently from this public repository (`Eureka-o/SolarSwitch`) on **GitHub-hosted Actions runners** (`.github/workflows/build.yml`) are eligible for signing:
-  - `AutoDarkModeLite.exe`
-  - `AutoDarkModeLite-Setup.exe`
+  - `SolarSwitch.exe`
+  - `SolarSwitch-Setup.exe`
+  - `SHA256SUMS.txt`
 - Every signed production release requires manual approval by a project maintainer before publishing.
 - Software settings remain local (`config.json` / `state.json`), include no telemetry, and ship with a built-in NSIS uninstaller.
 

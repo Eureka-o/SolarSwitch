@@ -1,17 +1,19 @@
-﻿!define APP_NAME "AutoDarkMode Lite"
-!define APP_ID "AutoDarkModeLite"
+!define APP_NAME "SolarSwitch"
+!define APP_ID "SolarSwitch"
+!define LEGACY_APP_ID "AutoDarkModeLite"
 !define APP_VERSION "1.0.0"
-!define APP_EXE "AutoDarkModeLite.exe"
-!define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoDarkModeLite"
+!define APP_EXE "SolarSwitch.exe"
+!define LEGACY_APP_EXE "AutoDarkModeLite.exe"
+!define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SolarSwitch"
 !define RUN_REG_KEY "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 !define APPROVED_REG_KEY "SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
 !ifndef BIN_PATH
-  !define BIN_PATH "..\target\x86_64-pc-windows-msvc\release\AutoDarkModeLite.exe"
+  !define BIN_PATH "..\target\x86_64-pc-windows-msvc\release\SolarSwitch.exe"
 !endif
 
 !ifndef OUT_FILE
-  !define OUT_FILE "AutoDarkModeLite-Setup.exe"
+  !define OUT_FILE "SolarSwitch-Setup.exe"
 !endif
 
 Unicode True
@@ -21,7 +23,7 @@ SetCompressor /SOLID lzma
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
-InstallDir "$LOCALAPPDATA\Programs\AutoDarkModeLite"
+InstallDir "$LOCALAPPDATA\Programs\SolarSwitch"
 InstallDirRegKey HKCU "${UNINSTALL_REG_KEY}" "InstallLocation"
 
 VIProductVersion "${APP_VERSION}.0"
@@ -29,7 +31,7 @@ VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Installer"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
-VIAddVersionKey "LegalCopyright" "AutoDarkModeLite"
+VIAddVersionKey "LegalCopyright" "SolarSwitch"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -61,6 +63,13 @@ Function ${UN_PREFIX}StopRunningApp
     Pop $0
     Pop $1
     Sleep 400
+  ${EndIf}
+
+  ${If} ${FileExists} "$INSTDIR\${LEGACY_APP_EXE}"
+    nsExec::ExecToStack '"$INSTDIR\${LEGACY_APP_EXE}" --exit'
+    Pop $0
+    Pop $1
+    Sleep 300
   ${EndIf}
 
   ClearErrors
@@ -138,7 +147,15 @@ Section "主程序（必选）" SecMain
   Call StopRunningApp
   SetOutPath "$INSTDIR"
 
-  ; Migrate legacy AppData config into portable install folder on first migration
+  ; Migrate legacy AutoDarkModeLite config/state into portable install folder on first upgrade
+  ${If} ${FileExists} "$LOCALAPPDATA\Programs\AutoDarkModeLite\config.json"
+  ${AndIfNot} ${FileExists} "$INSTDIR\config.json"
+    CopyFiles /SILENT "$LOCALAPPDATA\Programs\AutoDarkModeLite\config.json" "$INSTDIR\config.json"
+  ${EndIf}
+  ${If} ${FileExists} "$LOCALAPPDATA\Programs\AutoDarkModeLite\state.json"
+  ${AndIfNot} ${FileExists} "$INSTDIR\state.json"
+    CopyFiles /SILENT "$LOCALAPPDATA\Programs\AutoDarkModeLite\state.json" "$INSTDIR\state.json"
+  ${EndIf}
   ${If} ${FileExists} "$APPDATA\AutoDarkModeLite\config.json"
   ${AndIfNot} ${FileExists} "$INSTDIR\config.json"
     CopyFiles /SILENT "$APPDATA\AutoDarkModeLite\config.json" "$INSTDIR\config.json"
@@ -148,11 +165,16 @@ Section "主程序（必选）" SecMain
     CopyFiles /SILENT "$APPDATA\AutoDarkModeLite\state.json" "$INSTDIR\state.json"
   ${EndIf}
 
-  ; Clean obsolete .NET 9 JIT files if upgrading from an older local build
+  ; Clean obsolete AutoDarkModeLite binaries/logs/shortcuts if upgrading in place
+  Delete "$INSTDIR\${LEGACY_APP_EXE}"
   Delete "$INSTDIR\AutoDarkModeLite.dll"
   Delete "$INSTDIR\AutoDarkModeLite.deps.json"
   Delete "$INSTDIR\AutoDarkModeLite.runtimeconfig.json"
   Delete "$INSTDIR\AutoDarkModeLite.pdb"
+  Delete "$SMPROGRAMS\AutoDarkMode Lite.lnk"
+  Delete "$DESKTOP\AutoDarkMode Lite.lnk"
+  DeleteRegValue HKCU "${RUN_REG_KEY}" "${LEGACY_APP_ID}"
+  DeleteRegValue HKCU "${APPROVED_REG_KEY}" "${LEGACY_APP_ID}"
 
   File "/oname=${APP_EXE}" "${BIN_PATH}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -163,24 +185,24 @@ Section "主程序（必选）" SecMain
   Push "$SMPROGRAMS\${APP_NAME}.lnk"
   Call SetShortcutAppUserModelId
 
-  ; Toast AppUserModelID + adm-lite:// URL protocol
+  ; Toast AppUserModelID + solarswitch:// URL protocol
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${APP_ID}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${APP_ID}" "IconBackgroundColor" "FF202020"
-  WriteRegStr HKCU "Software\Classes\adm-lite" "" "URL:${APP_NAME} Protocol"
-  WriteRegStr HKCU "Software\Classes\adm-lite" "URL Protocol" ""
-  WriteRegStr HKCU "Software\Classes\adm-lite\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCU "Software\Classes\solarswitch" "" "URL:${APP_NAME} Protocol"
+  WriteRegStr HKCU "Software\Classes\solarswitch" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\solarswitch\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 
   ; Windows Settings -> Installed Apps metadata
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayVersion" "${APP_VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "Publisher" "AutoDarkModeLite"
+  WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "Publisher" "SolarSwitch"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_REG_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "EstimatedSize" 600
+  WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "EstimatedSize" 650
 SectionEnd
 
 Section "开机自动启动（静默驻留托盘）" SecAutostart
@@ -232,13 +254,14 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUN_REG_KEY}" "${APP_ID}"
   DeleteRegValue HKCU "${APPROVED_REG_KEY}" "${APP_ID}"
   DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_ID}"
-  DeleteRegKey HKCU "Software\Classes\adm-lite"
+  DeleteRegKey HKCU "Software\Classes\solarswitch"
   DeleteRegKey HKCU "${UNINSTALL_REG_KEY}"
 
   ${IfNot} ${Silent}
-    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除安装目录内的配置文件与日志（config.json / state.json / lite.log）？" IDNO skip_cfg_prompt
+    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除安装目录内的配置文件与日志（config.json / state.json / solarswitch.log）？" IDNO skip_cfg_prompt
       Delete "$INSTDIR\config.json"
       Delete "$INSTDIR\state.json"
+      Delete "$INSTDIR\solarswitch.log"
       Delete "$INSTDIR\lite.log"
 skip_cfg_prompt:
   ${EndIf}

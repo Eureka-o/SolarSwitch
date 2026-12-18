@@ -133,11 +133,11 @@ pub struct AppState {
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn legacy_app_data_dir() -> PathBuf {
+pub fn fallback_app_data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("AutoDarkModeLite")
+    base.join("SolarSwitch")
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -146,12 +146,35 @@ pub fn app_data_dir() -> PathBuf {
 
 fn resolve_app_data_dir() -> PathBuf {
     if cfg!(test) {
-        return legacy_app_data_dir();
+        return fallback_app_data_dir();
     }
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    resolve_data_dir_with(exe_dir.as_deref(), legacy_app_data_dir(), is_dir_writable)
+    let fallback = fallback_app_data_dir();
+    let chosen = resolve_data_dir_with(exe_dir.as_deref(), fallback.clone(), is_dir_writable);
+    if chosen == fallback {
+        migrate_legacy_appdata_if_needed(&chosen);
+    }
+    chosen
+}
+
+fn migrate_legacy_appdata_if_needed(target_dir: &Path) {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let legacy_dir = PathBuf::from(appdata).join("AutoDarkModeLite");
+    if !legacy_dir.is_dir() {
+        return;
+    }
+    for name in ["config.json", "state.json"] {
+        let src = legacy_dir.join(name);
+        let dst = target_dir.join(name);
+        if src.is_file() && !dst.exists() {
+            let _ = fs::create_dir_all(target_dir);
+            let _ = fs::copy(&src, &dst);
+        }
+    }
 }
 
 fn resolve_data_dir_with<F>(exe_dir: Option<&Path>, fallback: PathBuf, can_write: F) -> PathBuf
@@ -170,7 +193,7 @@ fn is_dir_writable(dir: &Path) -> bool {
     if !dir.is_dir() {
         return false;
     }
-    let probe = dir.join(format!(".adm_write_probe_{}", std::process::id()));
+    let probe = dir.join(format!(".solarswitch_probe_{}", std::process::id()));
     match OpenOptions::new().create_new(true).write(true).open(&probe) {
         Ok(f) => {
             drop(f);
@@ -190,7 +213,7 @@ pub fn state_path() -> PathBuf {
 }
 
 pub fn log_path() -> PathBuf {
-    app_data_dir().join("lite.log")
+    app_data_dir().join("solarswitch.log")
 }
 
 static LOG_GATE: Mutex<()> = Mutex::new(());
@@ -359,8 +382,8 @@ mod tests {
 
     #[test]
     fn portable_data_dir_prefers_writable_exe_dir_and_falls_back_on_readonly() {
-        let exe = Path::new(r"D:\Programs Files\AutoDarkModeLite");
-        let fallback = PathBuf::from(r"C:\Users\Test\AppData\Roaming\AutoDarkModeLite");
+        let exe = Path::new(r"D:\Programs Files\SolarSwitch");
+        let fallback = PathBuf::from(r"C:\Users\Test\AppData\Roaming\SolarSwitch");
         assert_eq!(
             resolve_data_dir_with(Some(exe), fallback.clone(), |_| true),
             exe.to_path_buf()

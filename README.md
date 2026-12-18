@@ -1,13 +1,13 @@
-# SolarSwitch（AutoDarkMode Lite）
+# SolarSwitch
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)
 ![Stack](https://img.shields.io/badge/built%20with-Rust%20%2B%20Win32-DEA584)
-![Size](https://img.shields.io/badge/binary-~578%20KB-brightgreen)
+![Binary](https://img.shields.io/badge/binary-~600%20KB-brightgreen)
 
 <p align="center">
-  <img src="docs/poster.jpg" alt="AutoDarkMode Lite v1.0.0 Poster" width="100%" />
+  <img src="docs/poster.jpg" alt="SolarSwitch Poster" width="100%" />
 </p>
 
 轻量、原生、低占用的 Windows 10/11 深浅色模式自动切换工具（Rust + 纯 Win32）。
@@ -22,7 +22,7 @@
 
 ### 1. 纯原生编译，极小体积与低驻留开销
 - **无额外运行时**：仅依赖 `windows-sys`、`serde` 与 `serde_json`，无需 .NET、Electron 或 WebView2。
-- **轻量交付**：`AutoDarkModeLite.exe` 单文件约 **578 KB**（`591,360` 字节），NSIS 安装包 `AutoDarkModeLite-Setup.exe` 约 **504 KB**（`516,153` 字节）。
+- **轻量交付**：`SolarSwitch.exe` 单文件与 `SolarSwitch-Setup.exe` 安装包均在数百 KB 级别，随拿随用。
 - **低功耗驻留**：基于 Win32 消息循环与精确 `SetTimer` 调度，不做后台高频轮询；托盘图标与悬停提示做状态签名去重，空闲后调用 `SetProcessWorkingSetSize` 收缩工作集。
 - **COM 隔离同步**：需要调用 `IThemeManager2` 同步主题文件时，通过独立短生命周期子进程（`--sync-theme-com`）执行并立即退出，避免 COM/WinRT DLL 与 RPC 线程池常驻托盘进程。
 
@@ -46,22 +46,22 @@
 - 当你手动切回当前时段应有的主题时，默认自动恢复定时调度；也可在通知上点击 **保持纯手动**。
 
 ### 6. 绿色便携 / 安装版双形态，支持 CLI 与 URI 联动
-- **便携优先**：exe 所在目录可写时，直接把 `config.json`、`state.json`、`lite.log` 保存在同级目录；目录只读时自动回退至 `%APPDATA%\AutoDarkModeLite`。
+- **便携优先**：exe 所在目录可写时，直接把 `config.json`、`state.json`、`solarswitch.log` 保存在同级目录；目录只读时自动回退至 `%APPDATA%\SolarSwitch`。
 - **规范开机自启**：托盘菜单一键开关，同时写入并同步 `HKCU\...\Run` 与 `StartupApproved\Run`，与系统「启动应用」设置一致。
-- **单实例控制**：支持命令行参数与 `adm-lite://` 协议，方便接入 AutoHotkey、PowerToys 或启动器快捷键。
+- **单实例控制**：支持命令行参数与 `solarswitch://` 协议（同时兼容旧版 `adm-lite://` 指令），方便接入 AutoHotkey、PowerToys 或启动器快捷键。
 
 ---
 
 ## 安装与使用
 
 ### 方式一：安装版（推荐）
-1. 从 [Releases](https://github.com/Eureka-o/SolarSwitch/releases) 下载 `AutoDarkModeLite-Setup.exe` 并运行。
-2. 默认安装至 `%LOCALAPPDATA%\Programs\AutoDarkModeLite`（无需管理员权限），可选开机自启与桌面快捷方式，自动注册 Toast `AppUserModelID` 与 `adm-lite://` 协议。
-3. 若此前在 `%APPDATA%\AutoDarkModeLite` 中有配置与状态文件，首次安装会自动迁移至安装目录；卸载时可选择是否保留配置与日志。
+1. 从 [Releases](https://github.com/Eureka-o/SolarSwitch/releases) 下载 `SolarSwitch-Setup.exe` 并运行。
+2. 默认安装至 `%LOCALAPPDATA%\Programs\SolarSwitch`（无需管理员权限），可选开机自启与桌面快捷方式，自动注册 Toast `AppUserModelID` 与 `solarswitch://` 协议。
+3. 若此前在旧版 `%APPDATA%\AutoDarkModeLite` 或 `%LOCALAPPDATA%\Programs\AutoDarkModeLite` 中有配置与状态文件，首次安装会自动迁移；卸载时可选择是否保留配置与日志。
 
 ### 方式二：绿色单文件版
-1. 下载 `AutoDarkModeLite.exe` 放到任意可写文件夹直接运行。
-2. `config.json`、`state.json` 与 `lite.log` 将生成在程序同目录内。
+1. 下载 `SolarSwitch.exe` 放到任意可写文件夹直接运行。
+2. `config.json`、`state.json` 与 `solarswitch.log` 将生成在程序同目录内。
 
 ### 托盘交互
 - **双击托盘图标**：立即手动切换浅色 / 深色模式。
@@ -71,7 +71,7 @@
 
 ## 命令行与 URL 协议
 
-程序以单实例方式运行，可通过命名管道向后台托盘实例发送指令（无参数再次运行 `AutoDarkModeLite.exe` 会弹出托盘菜单）：
+程序以单实例方式运行，可通过命名管道向后台托盘实例发送指令（无参数再次运行 `SolarSwitch.exe` 会弹出托盘菜单）：
 
 | 命令行参数 | 说明 |
 | --- | --- |
@@ -85,12 +85,12 @@
 | `--autostart` | 开机自启静默标志（已有实例在运行时静默退出） |
 | `--exit` | 安全退出运行中的托盘实例 |
 
-支持的 `adm-lite://` 协议：
-- `adm-lite://switch-now`
-- `adm-lite://postpone?min=60`
-- `adm-lite://skip`
-- `adm-lite://restore-auto`
-- `adm-lite://stay-manual`
+支持的 `solarswitch://` 协议：
+- `solarswitch://switch-now`
+- `solarswitch://postpone?min=60`
+- `solarswitch://skip`
+- `solarswitch://restore-auto`
+- `solarswitch://stay-manual`
 
 ---
 
@@ -136,7 +136,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 
 # 打包 NSIS 安装程序（需已安装 NSIS）
 New-Item -ItemType Directory -Force dist | Out-Null
-& "C:\Program Files (x86)\NSIS\makensis.exe" /V2 /DOUT_FILE="$PWD\dist\AutoDarkModeLite-Setup.exe" "installer\AutoDarkModeLite.nsi"
+& "C:\Program Files (x86)\NSIS\makensis.exe" /V2 /DOUT_FILE="$PWD\dist\SolarSwitch-Setup.exe" "installer\SolarSwitch.nsi"
 ```
 
 ---

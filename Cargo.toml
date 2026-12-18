@@ -1,5 +1,5 @@
 [package]
-name = "auto_dark_mode_lite"
+name = "solar_switch"
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
@@ -8,7 +8,7 @@ description = "Lightweight native Windows 10/11 automatic dark/light theme switc
 build = "build.rs"
 
 [[bin]]
-name = "AutoDarkModeLite"
+name = "SolarSwitch"
 path = "src/main.rs"
 
 [dependencies]

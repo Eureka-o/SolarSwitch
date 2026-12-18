@@ -170,8 +170,8 @@ where
     unsafe {
         let h_inst = GetModuleHandleW(null());
         let pid = std::process::id();
-        let class_name = to_wide(&format!("AutoDarkModeLite_Wnd_{pid}"));
-        let win_name = to_wide("AutoDarkModeLite");
+        let class_name = to_wide(&format!("SolarSwitch_Wnd_{pid}"));
+        let win_name = to_wide("SolarSwitch");
         let taskbar_msg_w = to_wide("TaskbarCreated");
         let taskbar_created_msg = RegisterWindowMessageW(taskbar_msg_w.as_ptr());
 

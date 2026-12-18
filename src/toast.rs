@@ -2,19 +2,36 @@ use crate::config::ThemeMode;
 use crate::time_util::{format_hh_mm_local, TzMode};
 use crate::win32::{base64_encode, escape_xml, reg_set_string, run_hidden_powershell_encoded};
 
-const APP_ID: &str = "AutoDarkModeLite";
-const PROTOCOL_SCHEME: &str = "adm-lite";
-const TOAST_TAG: &str = "adm-pre-switch";
-const PAUSE_TOAST_TAG: &str = "adm-manual-pause";
-const TOAST_GROUP: &str = "adm";
+const APP_ID: &str = "SolarSwitch";
+pub const PROTOCOL_SCHEME: &str = "solarswitch";
+const LEGACY_PROTOCOL_SCHEME: &str = "adm-lite";
+const TOAST_TAG: &str = "solarswitch-pre-switch";
+const PAUSE_TOAST_TAG: &str = "solarswitch-manual-pause";
+const TOAST_GROUP: &str = "solarswitch";
+
+/// Strips `solarswitch://` (or legacy `adm-lite://`) scheme prefix case-insensitively.
+pub fn strip_protocol_prefix(cmd: &str) -> Option<&str> {
+    for scheme in [PROTOCOL_SCHEME, LEGACY_PROTOCOL_SCHEME] {
+        let prefix_len = scheme.len() + 3;
+        if let Some(prefix) = cmd.get(..prefix_len) {
+            if prefix
+                .strip_suffix("://")
+                .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+            {
+                return cmd.get(prefix_len..);
+            }
+        }
+    }
+    None
+}
 
 pub fn ensure_registration(exe_path: &str) {
     let aumid = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
-    reg_set_string(&aumid, "DisplayName", "AutoDarkMode Lite");
+    reg_set_string(&aumid, "DisplayName", "SolarSwitch");
     reg_set_string(&aumid, "IconBackgroundColor", "FF202020");
 
     let proto = format!(r"Software\Classes\{PROTOCOL_SCHEME}");
-    reg_set_string(&proto, "", "URL:AutoDarkMode Lite Protocol");
+    reg_set_string(&proto, "", "URL:SolarSwitch Protocol");
     reg_set_string(&proto, "URL Protocol", "");
 
     let cmd_key = format!(r"Software\Classes\{PROTOCOL_SCHEME}\shell\open\command");
@@ -158,5 +175,13 @@ mod tests {
 
         let with_cur = format_pre_switch_body("17:15", 5, true);
         assert!(with_cur.contains("鼠标指针"));
+    }
+
+    #[test]
+    fn protocol_prefix_supports_solarswitch_and_legacy_scheme() {
+        assert_eq!(strip_protocol_prefix("SolarSwitch://skip"), Some("skip"));
+        assert_eq!(strip_protocol_prefix("adm-lite://switch-now/"), Some("switch-now/"));
+        assert_eq!(strip_protocol_prefix("中文://test"), None);
+        assert_eq!(strip_protocol_prefix("中文中文aaaaaaa"), None);
     }
 }

@@ -4,7 +4,8 @@ use crate::win32::{reg_delete_value, reg_get_binary, reg_get_string, reg_set_bin
 const RUN_SUBKEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED_SUBKEY: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const VALUE_NAME: &str = "AutoDarkModeLite";
+const VALUE_NAME: &str = "SolarSwitch";
+const LEGACY_VALUE_NAME: &str = "AutoDarkModeLite";
 const APPROVED_ENABLED_BYTES: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 pub fn format_run_command(exe_path: &str) -> String {
@@ -45,18 +46,38 @@ pub fn ensure_autostart_command_current(current_exe: &str) {
     if current_exe.trim().is_empty() {
         return;
     }
-    let Some(cmd) = reg_get_string(RUN_SUBKEY, VALUE_NAME) else {
+    if let Some(cmd) = reg_get_string(RUN_SUBKEY, VALUE_NAME) {
+        let registered_exe = extract_exe_from_command(&cmd);
+        if registered_exe.eq_ignore_ascii_case(current_exe.trim()) {
+            let expected = format_run_command(current_exe);
+            if cmd.trim() != expected && reg_set_string(RUN_SUBKEY, VALUE_NAME, &expected) {
+                log_info(&format!("Normalized autostart command to: {expected}"));
+            }
+        }
+        return;
+    }
+
+    // Migrate legacy AutoDarkModeLite Run entry once when upgrading to SolarSwitch
+    let Some(legacy_cmd) = reg_get_string(RUN_SUBKEY, LEGACY_VALUE_NAME) else {
         return;
     };
-    let registered_exe = extract_exe_from_command(&cmd);
-    if !registered_exe.eq_ignore_ascii_case(current_exe.trim()) {
+    let legacy_exe = extract_exe_from_command(&legacy_cmd);
+    let matches_legacy = legacy_exe.eq_ignore_ascii_case(current_exe.trim())
+        || legacy_exe
+            .rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|f| f.eq_ignore_ascii_case("AutoDarkModeLite.exe"));
+    if !matches_legacy {
         return;
     }
     let expected = format_run_command(current_exe);
-    if cmd.trim() != expected {
-        if reg_set_string(RUN_SUBKEY, VALUE_NAME, &expected) {
-            log_info(&format!("Normalized autostart command to: {expected}"));
-        }
+    if reg_set_string(RUN_SUBKEY, VALUE_NAME, &expected) {
+        let approved = reg_get_binary(APPROVED_SUBKEY, LEGACY_VALUE_NAME);
+        let bytes = approved.as_deref().unwrap_or(&APPROVED_ENABLED_BYTES);
+        let _ = reg_set_binary(APPROVED_SUBKEY, VALUE_NAME, bytes);
+        let _ = reg_delete_value(RUN_SUBKEY, LEGACY_VALUE_NAME);
+        let _ = reg_delete_value(APPROVED_SUBKEY, LEGACY_VALUE_NAME);
+        log_info(&format!("Migrated legacy autostart command to: {expected}"));
     }
 }
 
@@ -68,6 +89,8 @@ pub fn set_autostart_enabled(current_exe: &str, enabled: bool) -> bool {
         let cmd = format_run_command(current_exe);
         let ok_run = reg_set_string(RUN_SUBKEY, VALUE_NAME, &cmd);
         let ok_app = reg_set_binary(APPROVED_SUBKEY, VALUE_NAME, &APPROVED_ENABLED_BYTES);
+        let _ = reg_delete_value(RUN_SUBKEY, LEGACY_VALUE_NAME);
+        let _ = reg_delete_value(APPROVED_SUBKEY, LEGACY_VALUE_NAME);
         if ok_run {
             log_info(&format!("Autostart enabled: {cmd}"));
         }
@@ -75,6 +98,8 @@ pub fn set_autostart_enabled(current_exe: &str, enabled: bool) -> bool {
     } else {
         let ok_run = reg_delete_value(RUN_SUBKEY, VALUE_NAME);
         let ok_app = reg_delete_value(APPROVED_SUBKEY, VALUE_NAME);
+        let _ = reg_delete_value(RUN_SUBKEY, LEGACY_VALUE_NAME);
+        let _ = reg_delete_value(APPROVED_SUBKEY, LEGACY_VALUE_NAME);
         log_info("Autostart disabled.");
         ok_run || ok_app
     }
@@ -86,18 +111,18 @@ mod tests {
 
     #[test]
     fn command_formatting_and_extraction() {
-        let cmd = format_run_command(r"D:\Programs Files\AutoDarkModeLite\AutoDarkModeLite.exe");
+        let cmd = format_run_command(r"D:\Programs Files\SolarSwitch\SolarSwitch.exe");
         assert_eq!(
             cmd,
-            r#""D:\Programs Files\AutoDarkModeLite\AutoDarkModeLite.exe" --autostart"#
+            r#""D:\Programs Files\SolarSwitch\SolarSwitch.exe" --autostart"#
         );
         assert_eq!(
             extract_exe_from_command(&cmd),
-            r"D:\Programs Files\AutoDarkModeLite\AutoDarkModeLite.exe"
+            r"D:\Programs Files\SolarSwitch\SolarSwitch.exe"
         );
         assert_eq!(
-            extract_exe_from_command(r"C:\Apps\AutoDarkModeLite.exe --autostart"),
-            r"C:\Apps\AutoDarkModeLite.exe"
+            extract_exe_from_command(r"C:\Apps\SolarSwitch.exe --autostart"),
+            r"C:\Apps\SolarSwitch.exe"
         );
     }
 

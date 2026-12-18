@@ -242,7 +242,7 @@ impl WorkerState {
     fn handle(&mut self, cmd: WorkCmd) {
         match cmd {
             WorkCmd::Initialize => {
-                log_info("Started AutoDarkModeLite tray service.");
+                log_info("Started SolarSwitch tray service.");
                 self.self_apply_guard_until_utc_ms
                     .store(now_utc_ms() + 15_000, Ordering::Release);
                 self.evaluate("startup");
@@ -319,8 +319,8 @@ impl WorkerState {
     }
 
     fn dispatch_text_cmd(&mut self, cmd: &str) -> String {
-        if cmd.len() >= 11 && cmd[..11].eq_ignore_ascii_case("adm-lite://") {
-            let rest = cmd[11..].trim_matches('/');
+        if let Some(rest_raw) = crate::toast::strip_protocol_prefix(cmd) {
+            let rest = rest_raw.trim_matches('/');
             if rest.eq_ignore_ascii_case("switch-now") {
                 self.switch_next_scheduled_early();
                 return "OK:switch-now".to_string();
@@ -1030,7 +1030,7 @@ pub fn build_tray_tooltip(
     };
 
     let full = format!(
-        "AutoDarkMode Lite\n状态：{status_text}\n日出 {sunrise_hhmm} (浅) · 日落 {sunset_hhmm} (深)\nGPU ≥{}% 顺延：{gpu_on}\n切换前 {} 分钟提醒：{notify_on}",
+        "SolarSwitch\n状态：{status_text}\n日出 {sunrise_hhmm} (浅) · 日落 {sunset_hhmm} (深)\nGPU ≥{}% 顺延：{gpu_on}\n切换前 {} 分钟提醒：{notify_on}",
         cfg.gpu_threshold_percent, cfg.notify_minutes_before
     );
     full.chars().take(127).collect()
@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(o_pause, ManualTransitionOutcome::PausedByManualSwitch);
         assert!(c1 && !cfg.auto_switch_enabled && state.paused_by_manual_switch);
         assert_eq!(snap1.menu_status_text, "当前：浅色（已暂停，切回深色恢复）");
-        assert!(snap1.tooltip_text.starts_with("AutoDarkMode Lite\n"));
+        assert!(snap1.tooltip_text.starts_with("SolarSwitch\n"));
         assert!(snap1.tooltip_text.chars().count() <= 127);
 
         // 10b

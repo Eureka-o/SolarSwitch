@@ -40,8 +40,8 @@ use crate::tray::{
 };
 use crate::win32::to_wide;
 
-const MUTEX_NAME: &str = r"Local\AutoDarkModeLite_SingleInstance_v1";
-const PIPE_PATH: &str = r"\\.\pipe\AutoDarkModeLite_Pipe_v1";
+const MUTEX_NAME: &str = r"Local\SolarSwitch_SingleInstance_v1";
+const PIPE_PATH: &str = r"\\.\pipe\SolarSwitch_Pipe_v1";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -130,7 +130,7 @@ fn main() {
 
 pub fn normalize_command(args: &[String]) -> Option<String> {
     let first = args.first()?.trim();
-    if first.len() >= 11 && first[..11].eq_ignore_ascii_case("adm-lite://") {
+    if toast::strip_protocol_prefix(first).is_some() {
         return Some(first.to_string());
     }
     match first.to_ascii_lowercase().as_str() {
@@ -319,9 +319,14 @@ mod tests {
             Some("toggle".to_string())
         );
         assert_eq!(
+            normalize_command(&["solarswitch://switch-now/".to_string()]),
+            Some("solarswitch://switch-now/".to_string())
+        );
+        assert_eq!(
             normalize_command(&["adm-lite://switch-now/".to_string()]),
             Some("adm-lite://switch-now/".to_string())
         );
+        assert_eq!(normalize_command(&["中文测试参数".to_string()]), None);
         assert_eq!(
             normalize_command(&["--postpone".to_string(), "30".to_string()]),
             Some("postpone:30".to_string())
