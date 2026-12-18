@@ -148,6 +148,7 @@ pub fn normalize_command(args: &[String]) -> Option<String> {
         }
         "--exit" => Some("exit".to_string()),
         "--status" => Some("status".to_string()),
+        "--update-location" => Some("update-location".to_string()),
         "--autostart" => Some("autostart".to_string()),
         "--sync-theme-com" => Some("sync-theme-com".to_string()),
         _ => None,
@@ -338,6 +339,10 @@ mod tests {
         assert_eq!(
             normalize_command(&["--sync-theme-com".to_string()]),
             Some("sync-theme-com".to_string())
+        );
+        assert_eq!(
+            normalize_command(&["--update-location".to_string()]),
+            Some("update-location".to_string())
         );
     }
 }

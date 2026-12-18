@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use crate::config::{log_info, save_config, save_state, AppConfig, AppState, ThemeMode};
+use crate::config::{log_info, log_warn, save_config, save_state, AppConfig, AppState, ThemeMode};
 use crate::geolocation;
 use crate::gpu;
 use crate::solar::{self, SolarSchedule};
@@ -23,6 +23,9 @@ pub struct StatusSnapshot {
     pub gpu_threshold_percent: i32,
     pub pre_switch_notify_enabled: bool,
     pub notify_minutes_before: i32,
+    pub switch_cursors: bool,
+    pub light_cursor_scheme: String,
+    pub dark_cursor_scheme: String,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -45,9 +48,15 @@ enum WorkCmd {
     SkipNextOrCurrent,
     ToggleGpu,
     ToggleToast,
+    ToggleCursors,
+    SetCursorScheme(ThemeMode, String),
+    RefreshLocation,
     SessionLockChanged(bool),
     ExternalThemeChanged,
-    LocationUpdated(f64, f64),
+    LocationRefreshCompleted {
+        result: Result<(f64, f64), String>,
+        notify_user: bool,
+    },
     GetStatusText(mpsc::Sender<String>),
     ReplyCmd(String, mpsc::Sender<String>),
 }
@@ -74,6 +83,7 @@ struct WorkerState {
     manual_pause_toast_active: bool,
     snapshot: Arc<Mutex<StatusSnapshot>>,
     initialized: Arc<AtomicBool>,
+    location_refresh_in_flight: Arc<AtomicBool>,
     self_apply_guard_until_utc_ms: Arc<AtomicI64>,
     hwnd_raw: Arc<AtomicI64>,
     notify_msg: u32,
@@ -102,6 +112,7 @@ impl Coordinator {
 
         let snapshot = Arc::new(Mutex::new(initial_snap));
         let initialized = Arc::new(AtomicBool::new(false));
+        let location_refresh_in_flight = Arc::new(AtomicBool::new(false));
         let guard_until = Arc::new(AtomicI64::new(0));
         let hwnd_raw = Arc::new(AtomicI64::new(0));
         let (tx, rx) = mpsc::channel::<WorkCmd>();
@@ -118,6 +129,7 @@ impl Coordinator {
             manual_pause_toast_active: false,
             snapshot: Arc::clone(&snapshot),
             initialized: Arc::clone(&initialized),
+            location_refresh_in_flight,
             self_apply_guard_until_utc_ms: Arc::clone(&guard_until),
             hwnd_raw: Arc::clone(&hwnd_raw),
             notify_msg,
@@ -203,6 +215,18 @@ impl Coordinator {
         let _ = self.tx.send(WorkCmd::ToggleToast);
     }
 
+    pub fn refresh_location(&self) {
+        let _ = self.tx.send(WorkCmd::RefreshLocation);
+    }
+
+    pub fn toggle_cursors(&self) {
+        let _ = self.tx.send(WorkCmd::ToggleCursors);
+    }
+
+    pub fn set_cursor_scheme(&self, target: ThemeMode, scheme: String) {
+        let _ = self.tx.send(WorkCmd::SetCursorScheme(target, scheme));
+    }
+
     pub fn get_status_text_sync(&self) -> String {
         let (rtx, rrx) = mpsc::channel();
         if self.tx.send(WorkCmd::GetStatusText(rtx)).is_err() {
@@ -251,14 +275,7 @@ impl WorkerState {
                     .store(now_utc_ms() + 2_000, Ordering::Release);
                 self.initialized.store(true, Ordering::Release);
                 if self.config.refresh_location_on_startup {
-                    let tx_loc = self.self_tx.clone();
-                    std::thread::spawn(move || {
-                        if let Some((lat, lon)) = geolocation::try_query_system_location() {
-                            let _ = tx_loc.send(WorkCmd::LocationUpdated(lat, lon));
-                        } else {
-                            win32::trim_working_set();
-                        }
-                    });
+                    self.spawn_location_refresh(false);
                 }
             }
             WorkCmd::Evaluate(reason) => self.evaluate(reason),
@@ -277,6 +294,31 @@ impl WorkerState {
                 self.config.pre_switch_notify_enabled = !self.config.pre_switch_notify_enabled;
                 self.after_setting_toggle();
             }
+            WorkCmd::ToggleCursors => {
+                self.config.switch_cursors = !self.config.switch_cursors;
+                if self.config.switch_cursors {
+                    let cur = theme::get_current_effective_theme();
+                    if !theme::target_cursor_scheme(cur, &self.config).trim().is_empty() {
+                        theme::apply_cursor_scheme_only(cur, &self.config);
+                    }
+                }
+                self.after_setting_toggle();
+            }
+            WorkCmd::SetCursorScheme(target, scheme) => {
+                let trimmed = scheme.trim().to_string();
+                match target {
+                    ThemeMode::Light => self.config.light_cursor_scheme = trimmed.clone(),
+                    ThemeMode::Dark => self.config.dark_cursor_scheme = trimmed.clone(),
+                }
+                self.config.switch_cursors = !trimmed.is_empty();
+                let cur = theme::get_current_effective_theme();
+                if self.config.switch_cursors && cur == target {
+                    theme::apply_cursor_scheme_only(cur, &self.config);
+                }
+                log_info(&format!("Updated {:?} cursor scheme to: {trimmed}.", target));
+                self.after_setting_toggle();
+            }
+            WorkCmd::RefreshLocation => self.spawn_location_refresh(true),
             WorkCmd::SessionLockChanged(locked) => {
                 self.session_locked = locked;
                 if !locked {
@@ -284,16 +326,47 @@ impl WorkerState {
                 }
             }
             WorkCmd::ExternalThemeChanged => self.on_external_theme_changed(),
-            WorkCmd::LocationUpdated(lat, lon) => {
-                if (self.config.latitude - lat).abs() > 0.001
-                    || (self.config.longitude - lon).abs() > 0.001
-                {
-                    self.config.latitude = lat;
-                    self.config.longitude = lon;
-                    save_config(&self.config);
-                    log_info("Updated geographic coordinates from Windows Geolocator.");
+            WorkCmd::LocationRefreshCompleted { result, notify_user } => {
+                match result {
+                    Ok((lat, lon)) => {
+                        let changed = (self.config.latitude - lat).abs() > 0.001
+                            || (self.config.longitude - lon).abs() > 0.001;
+                        if changed {
+                            self.config.latitude = lat;
+                            self.config.longitude = lon;
+                            save_config(&self.config);
+                            log_info("Updated geographic coordinates from Windows Geolocator.");
+                        }
+                        if changed || notify_user {
+                            self.evaluate("location-updated");
+                        }
+                        if notify_user {
+                            let now = now_utc_ms();
+                            let sched = self.eval_schedule(now);
+                            let (sunrise_ms, sunset_ms) = sched.display_sun_times();
+                            let sunrise_hhmm = format_hh_mm_local(sunrise_ms, TzMode::Local);
+                            let sunset_hhmm = format_hh_mm_local(sunset_ms, TzMode::Local);
+                            let (title, body) = toast::format_location_toast_text(
+                                lat,
+                                lon,
+                                &sunrise_hhmm,
+                                &sunset_hhmm,
+                                changed,
+                            );
+                            toast::show_location_toast(&title, &body);
+                        }
+                    }
+                    Err(err) => {
+                        log_warn(&format!("Failed to query Windows Geolocator: {err}"));
+                        if notify_user {
+                            toast::show_location_toast(
+                                "更新地理位置失败",
+                                "无法获取系统定位，请确认已在 Windows 设置中开启「位置」权限。",
+                            );
+                        }
+                    }
                 }
-                self.evaluate("location-updated");
+                win32::trim_working_set();
             }
             WorkCmd::GetStatusText(reply) => {
                 let now = now_utc_ms();
@@ -373,6 +446,10 @@ impl WorkerState {
                 self.skip_next_or_current();
                 "OK:skip".to_string()
             }
+            "update-location" => {
+                self.spawn_location_refresh(true);
+                "OK:update-location".to_string()
+            }
             "status" => {
                 let now = now_utc_ms();
                 let sched = self.eval_schedule(now);
@@ -391,6 +468,27 @@ impl WorkerState {
             }
             _ => "UNKNOWN".to_string(),
         }
+    }
+
+    fn spawn_location_refresh(&self, notify_user: bool) {
+        if self
+            .location_refresh_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            log_info("Location refresh is already in progress.");
+            return;
+        }
+        let tx_loc = self.self_tx.clone();
+        let in_flight = Arc::clone(&self.location_refresh_in_flight);
+        std::thread::spawn(move || {
+            let result = geolocation::query_system_location();
+            in_flight.store(false, Ordering::Release);
+            let _ = tx_loc.send(WorkCmd::LocationRefreshCompleted {
+                result,
+                notify_user,
+            });
+        });
     }
 
     fn eval_schedule(&self, now_utc_ms: i64) -> SolarSchedule {
@@ -1006,16 +1104,7 @@ pub fn build_tray_tooltip(
     cfg: &AppConfig,
     tz: TzMode,
 ) -> String {
-    let sunrise_ms = if sched.next_theme == ThemeMode::Light {
-        sched.next_transition_utc_ms
-    } else {
-        sched.today_sunrise_utc_ms
-    };
-    let sunset_ms = if sched.next_theme == ThemeMode::Dark {
-        sched.next_transition_utc_ms
-    } else {
-        sched.today_sunset_utc_ms
-    };
+    let (sunrise_ms, sunset_ms) = sched.display_sun_times();
     let sunrise_hhmm = format_hh_mm_local(sunrise_ms, tz);
     let sunset_hhmm = format_hh_mm_local(sunset_ms, tz);
     let gpu_on = if cfg.gpu_monitoring_enabled {
@@ -1134,6 +1223,9 @@ pub fn build_snapshot(
         gpu_threshold_percent: config.gpu_threshold_percent,
         pre_switch_notify_enabled: config.pre_switch_notify_enabled,
         notify_minutes_before: config.notify_minutes_before,
+        switch_cursors: config.switch_cursors,
+        light_cursor_scheme: config.light_cursor_scheme.clone(),
+        dark_cursor_scheme: config.dark_cursor_scheme.clone(),
     }
 }
 

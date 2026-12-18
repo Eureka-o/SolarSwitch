@@ -7,6 +7,7 @@ pub const PROTOCOL_SCHEME: &str = "solarswitch";
 const LEGACY_PROTOCOL_SCHEME: &str = "adm-lite";
 const TOAST_TAG: &str = "solarswitch-pre-switch";
 const PAUSE_TOAST_TAG: &str = "solarswitch-manual-pause";
+const LOCATION_TOAST_TAG: &str = "solarswitch-location";
 const TOAST_GROUP: &str = "solarswitch";
 
 /// Strips `solarswitch://` (or legacy `adm-lite://`) scheme prefix case-insensitively.
@@ -135,6 +136,36 @@ pub fn dismiss_manual_pause_toast() {
     spawn_dismiss_toast(PAUSE_TOAST_TAG);
 }
 
+pub fn format_location_toast_text(
+    lat: f64,
+    lon: f64,
+    sunrise_hhmm: &str,
+    sunset_hhmm: &str,
+    changed: bool,
+) -> (String, String) {
+    let title = if changed {
+        "地理位置已更新".to_string()
+    } else {
+        "地理位置已是最新".to_string()
+    };
+    let body = format!("当前坐标 {lat:.2}°, {lon:.2}° · 日出 {sunrise_hhmm} / 日落 {sunset_hhmm}");
+    (title, body)
+}
+
+pub fn show_location_toast(raw_title: &str, raw_body: &str) {
+    let title = escape_xml(raw_title);
+    let body = escape_xml(raw_body);
+    let xml = format!(
+        "<toast>\
+          <visual><binding template=\"ToastGeneric\">\
+            <text>{title}</text>\
+            <text>{body}</text>\
+          </binding></visual>\
+        </toast>"
+    );
+    spawn_toast_xml(xml, LOCATION_TOAST_TAG, 1);
+}
+
 fn spawn_toast_xml(xml: String, tag: &'static str, expiration_minutes: i32) {
     std::thread::spawn(move || {
         let encoded_xml = base64_encode(xml.as_bytes());
@@ -175,6 +206,16 @@ mod tests {
 
         let with_cur = format_pre_switch_body("17:15", 5, true);
         assert!(with_cur.contains("鼠标指针"));
+    }
+
+    #[test]
+    fn location_toast_text_reflects_changed_flag() {
+        let (t1, b1) = format_location_toast_text(30.538, 114.359, "07:13", "17:22", true);
+        assert_eq!(t1, "地理位置已更新");
+        assert!(b1.contains("30.54°") && b1.contains("114.36°") && b1.contains("07:13"));
+
+        let (t2, _) = format_location_toast_text(30.538, 114.359, "07:13", "17:22", false);
+        assert_eq!(t2, "地理位置已是最新");
     }
 
     #[test]

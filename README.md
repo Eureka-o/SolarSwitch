@@ -1,6 +1,6 @@
 # SolarSwitch
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)
 ![Stack](https://img.shields.io/badge/built%20with-Rust%20%2B%20Win32-DEA584)
@@ -29,7 +29,7 @@
 ### 2. 不止改注册表的原生 Windows 同步
 - 独立控制 **应用主题**（`AppsUseLightTheme`）与 **系统主题**（`SystemUsesLightTheme`）。
 - 可选同步当前 `.theme` 文件中的 `[VisualStyles]` 与鼠标指针配置，并在延迟窗口（默认 `1200ms`）后二次广播 `ImmersiveColorSet` 与 `WM_THEMECHANGED`，改善任务栏与资源管理器偶发同步延迟。
-- 支持日间/夜间自定义鼠标指针方案切换（默认关闭，按需配置注册表方案名称即可启用）。
+- 支持日间/夜间自定义鼠标指针方案切换（可在托盘右键「光标切换」二级菜单直接读取系统已有方案并一键选用写回）。
 
 ### 3. 离线日出日落计算与零配置上手
 - 内置天文算法计算当日精确日出（切浅色）与日落（切深色）时间，支持分钟级前后偏移（`SunriseOffsetMin` / `SunsetOffsetMin`），跨午夜周期状态保持稳定。
@@ -65,7 +65,7 @@
 
 ### 托盘交互
 - **双击托盘图标**：立即手动切换浅色 / 深色模式。
-- **右键托盘图标**：查看当前状态与当日日出/日落时间，快速切换模式，或开关「自动切换」「GPU ≥30% 自动顺延」「切换前 5 分钟提醒」「开机自启」「打开配置目录」。
+- **右键托盘图标**：查看当前状态与当日日出/日落时间，快速切换模式，或开关「自动切换」「GPU ≥30% 自动顺延」「切换前 5 分钟提醒」「开机自启」「光标切换」（支持二级菜单自动读取并选择系统浅/深色指针方案），以及「更新地理位置」「打开配置目录」。
 
 ---
 
@@ -82,6 +82,7 @@
 | `--skip` | 跳过当前或即将到来的切换周期 |
 | `--postpone [分钟]` | 推迟自动切换（省略分钟数默认 `60`） |
 | `--status` | 向控制台输出当前主题与下次切换时间 |
+| `--update-location` | 通过 Windows 定位服务刷新经纬度并弹出结果提示 |
 | `--autostart` | 开机自启静默标志（已有实例在运行时静默退出） |
 | `--exit` | 安全退出运行中的托盘实例 |
 
@@ -105,7 +106,7 @@
 | `SwitchApps` | `bool` | `true` | 是否切换应用浅/深色模式 |
 | `SwitchSystem` | `bool` | `true` | 是否切换系统任务栏/外壳浅/深色模式 |
 | `SwitchCursors` | `bool` | `false` | 是否随主题切换鼠标指针方案 |
-| `LightCursorScheme` / `DarkCursorScheme` | `string` | `""` | 注册表 `Control Panel\Cursors\Schemes` 中的方案名 |
+| `LightCursorScheme` / `DarkCursorScheme` | `string` | `""` | 注册表 `Cursors\Schemes` 中的浅/深色方案名（支持托盘菜单自动读取并选择） |
 | `AutoSwitchEnabled` | `bool` | `true` | 是否启用自动切换 |
 | `TaskbarSwitchDelayMs` | `int` | `1200` | 二次广播 `WM_THEMECHANGED` 前的等待毫秒数 |
 | `SyncWindowsThemeFile` | `bool` | `true` | 是否同步 `.theme` 文件并调用隔离的 `IThemeManager2` |

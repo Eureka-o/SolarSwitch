@@ -20,13 +20,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{log_info, log_warn, AppConfig, ThemeMode};
 use crate::win32::{
-    reg_get_dword, reg_get_string, reg_set_dword, reg_set_string, run_hidden_command, to_wide,
+    reg_enum_hkcu_string_values, reg_enum_hklm_string_values, reg_get_dword, reg_get_hklm_string,
+    reg_get_string, reg_set_dword, reg_set_string, run_hidden_command, to_wide,
 };
 
 const PERSONALIZE_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const THEMES_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes";
 const CURSORS_SUBKEY: &str = r"Control Panel\Cursors";
 const CURSOR_SCHEMES_SUBKEY: &str = r"Control Panel\Cursors\Schemes";
+const HKLM_CURSOR_SCHEMES_SUBKEY: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes";
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CursorSchemeList {
+    pub custom: Vec<String>,
+    pub system: Vec<String>,
+}
 
 pub const CURSOR_VALUE_NAMES: [&str; 17] = [
     "Arrow",
@@ -256,13 +265,88 @@ pub fn parse_cursor_scheme_entries(raw_csv: &str) -> Option<HashMap<String, Stri
     Some(map)
 }
 
-fn lookup_cursor_scheme(scheme_name: &str) -> Option<HashMap<String, String>> {
+fn lookup_cursor_scheme_source(scheme_name: &str) -> Option<(HashMap<String, String>, bool)> {
     let trimmed = scheme_name.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let raw = reg_get_string(CURSOR_SCHEMES_SUBKEY, trimmed)?;
-    parse_cursor_scheme_entries(&raw)
+    if let Some(raw) = reg_get_string(CURSOR_SCHEMES_SUBKEY, trimmed) {
+        if let Some(map) = parse_cursor_scheme_entries(&raw) {
+            return Some((map, false));
+        }
+    }
+    if let Some(raw) = reg_get_hklm_string(HKLM_CURSOR_SCHEMES_SUBKEY, trimmed) {
+        if let Some(map) = parse_cursor_scheme_entries(&raw) {
+            return Some((map, true));
+        }
+    }
+    None
+}
+
+fn lookup_cursor_scheme(scheme_name: &str) -> Option<HashMap<String, String>> {
+    lookup_cursor_scheme_source(scheme_name).map(|(map, _)| map)
+}
+
+pub fn build_cursor_scheme_list(
+    hkcu_entries: Vec<(String, String)>,
+    hklm_entries: Vec<(String, String)>,
+) -> CursorSchemeList {
+    let mut seen = std::collections::HashSet::new();
+    let mut custom = Vec::new();
+    for (name, val) in hkcu_entries {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || parse_cursor_scheme_entries(&val).is_none() {
+            continue;
+        }
+        if seen.insert(trimmed.to_ascii_lowercase()) {
+            custom.push(trimmed.to_string());
+        }
+    }
+    custom.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+
+    let mut system = Vec::new();
+    for (name, val) in hklm_entries {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || parse_cursor_scheme_entries(&val).is_none() {
+            continue;
+        }
+        if seen.insert(trimmed.to_ascii_lowercase()) {
+            system.push(trimmed.to_string());
+        }
+    }
+    system.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+
+    CursorSchemeList { custom, system }
+}
+
+pub fn list_cursor_schemes() -> CursorSchemeList {
+    build_cursor_scheme_list(
+        reg_enum_hkcu_string_values(CURSOR_SCHEMES_SUBKEY),
+        reg_enum_hklm_string_values(HKLM_CURSOR_SCHEMES_SUBKEY),
+    )
+}
+
+pub fn apply_cursor_scheme_only(target: ThemeMode, config: &AppConfig) -> bool {
+    let cursor_name = target_cursor_scheme(target, config).trim();
+    let Some(map) = apply_cursor_scheme(cursor_name) else {
+        return false;
+    };
+    if config.sync_windows_theme_file {
+        if let Some(theme_path) = reg_get_string(THEMES_SUBKEY, "CurrentTheme") {
+            if !theme_path.trim().is_empty() && std::path::Path::new(&theme_path).exists() {
+                let _ = sync_theme_file(
+                    &theme_path,
+                    target,
+                    config.switch_apps,
+                    config.switch_system,
+                    Some(cursor_name),
+                    Some(&map),
+                );
+            }
+        }
+    }
+    log_info(&format!("Applied cursor scheme for {:?}: {cursor_name}.", target));
+    true
 }
 
 fn apply_cursor_scheme(scheme_name: &str) -> Option<HashMap<String, String>> {
@@ -270,17 +354,13 @@ fn apply_cursor_scheme(scheme_name: &str) -> Option<HashMap<String, String>> {
     if trimmed.is_empty() {
         return None;
     }
-    let Some(raw) = reg_get_string(CURSOR_SCHEMES_SUBKEY, trimmed) else {
-        log_warn(&format!("Cursor scheme not found: {trimmed}"));
-        return None;
-    };
-    let Some(map) = parse_cursor_scheme_entries(&raw) else {
-        log_warn(&format!("Invalid cursor scheme entry count for: {trimmed}"));
+    let Some((map, is_system_scheme)) = lookup_cursor_scheme_source(trimmed) else {
+        log_warn(&format!("Cursor scheme not found or invalid: {trimmed}"));
         return None;
     };
 
     reg_set_string(CURSORS_SUBKEY, "", trimmed);
-    reg_set_dword(CURSORS_SUBKEY, "Scheme Source", 2);
+    reg_set_dword(CURSORS_SUBKEY, "Scheme Source", if is_system_scheme { 1 } else { 2 });
     for key_name in CURSOR_VALUE_NAMES {
         if let Some(val) = map.get(&key_name.to_ascii_lowercase()) {
             reg_set_string(CURSORS_SUBKEY, key_name, val);
@@ -540,5 +620,24 @@ mod tests {
         assert!(!should_check_cursor_sync(true, "   ", true));
         assert!(!should_check_cursor_sync(true, "MissingScheme", false));
         assert!(should_check_cursor_sync(true, "Windows Default", true));
+    }
+
+    #[test]
+    fn cursor_scheme_list_dedupes_hkcu_first_and_keeps_17_or_18_entries() {
+        let valid_17 = (0..17).map(|i| format!("c:\\{i}.cur")).collect::<Vec<_>>().join(",");
+        let valid_18 = format!("{valid_17},@main.cpl,-1020");
+        let list = build_cursor_scheme_list(
+            vec![
+                ("W11 Dark".to_string(), valid_17.clone()),
+                ("Broken".to_string(), "a.cur,b.cur".to_string()),
+                ("Windows Aero".to_string(), valid_17),
+            ],
+            vec![
+                ("windows aero".to_string(), valid_18.clone()),
+                ("Windows Black".to_string(), valid_18),
+            ],
+        );
+        assert_eq!(list.custom, vec!["W11 Dark", "Windows Aero"]);
+        assert_eq!(list.system, vec!["Windows Black"]);
     }
 }

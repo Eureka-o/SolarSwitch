@@ -1,14 +1,15 @@
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, HANDLE,
+    STILL_ACTIVE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_DWORD, REG_OPTION_NON_VOLATILE,
-    REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_BINARY,
+    REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, GetCurrentProcess, GetExitCodeProcess, SetProcessWorkingSetSize,
@@ -76,11 +77,15 @@ pub fn reg_get_dword(subkey: &str, name: &str) -> Option<u32> {
 }
 
 pub fn reg_get_string(subkey: &str, name: &str) -> Option<String> {
+    reg_get_string_hkey(HKEY_CURRENT_USER, subkey, name)
+}
+
+pub fn reg_get_string_hkey(root: HKEY, subkey: &str, name: &str) -> Option<String> {
     let sub_w = to_wide(subkey);
     let name_w = to_wide(name);
     let mut hkey: HKEY = null_mut();
     unsafe {
-        if RegOpenKeyExW(HKEY_CURRENT_USER, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+        if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
             return None;
         }
         let mut size: u32 = 0;
@@ -113,6 +118,84 @@ pub fn reg_get_string(subkey: &str, name: &str) -> Option<String> {
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(String::from_utf16_lossy(&buf[..end]))
     }
+}
+
+pub fn reg_get_hklm_string(subkey: &str, name: &str) -> Option<String> {
+    reg_get_string_hkey(HKEY_LOCAL_MACHINE, subkey, name)
+}
+
+fn decode_utf16_bytes(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+pub fn reg_enum_string_values(root: HKEY, subkey: &str) -> Vec<(String, String)> {
+    let sub_w = to_wide(subkey);
+    let mut hkey: HKEY = null_mut();
+    let mut out = Vec::new();
+    unsafe {
+        if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return out;
+        }
+        let mut index = 0u32;
+        loop {
+            let mut name_buf = vec![0u16; 512];
+            let mut data_buf = vec![0u8; 8192];
+            let mut name_len = name_buf.len() as u32;
+            let mut data_len = data_buf.len() as u32;
+            let mut typ = 0u32;
+            let mut rc = RegEnumValueW(
+                hkey,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                null_mut(),
+                &mut typ,
+                data_buf.as_mut_ptr(),
+                &mut data_len,
+            );
+            if rc == ERROR_MORE_DATA {
+                name_buf.resize((name_len as usize).max(1024) + 1, 0);
+                data_buf.resize((data_len as usize).max(16384), 0);
+                name_len = name_buf.len() as u32;
+                data_len = data_buf.len() as u32;
+                rc = RegEnumValueW(
+                    hkey,
+                    index,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    null_mut(),
+                    &mut typ,
+                    data_buf.as_mut_ptr(),
+                    &mut data_len,
+                );
+            }
+            if rc == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            index += 1;
+            if rc != 0 || name_len == 0 || (typ != REG_SZ && typ != REG_EXPAND_SZ) {
+                continue;
+            }
+            let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            let val = decode_utf16_bytes(&data_buf[..data_len as usize]);
+            out.push((name, val));
+        }
+        RegCloseKey(hkey);
+    }
+    out
+}
+
+pub fn reg_enum_hkcu_string_values(subkey: &str) -> Vec<(String, String)> {
+    reg_enum_string_values(HKEY_CURRENT_USER, subkey)
+}
+
+pub fn reg_enum_hklm_string_values(subkey: &str) -> Vec<(String, String)> {
+    reg_enum_string_values(HKEY_LOCAL_MACHINE, subkey)
 }
 
 pub fn reg_set_dword(subkey: &str, name: &str, val: u32) -> bool {

@@ -29,7 +29,7 @@ jobs:
             choco install nsis -y --no-progress
           }
           New-Item -ItemType Directory -Force dist | Out-Null
-          & $makensis /V2 /DOUT_FILE="$PWD\dist\SolarSwitch-Setup.exe" "installer\SolarSwitch.nsi"
+          & $makensis /INPUTCHARSET UTF8 /V2 /DOUT_FILE="$PWD\dist\SolarSwitch-Setup.exe" "installer\SolarSwitch.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Generate SHA256 checksums
         shell: pwsh

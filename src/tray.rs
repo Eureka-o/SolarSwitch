@@ -15,17 +15,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DestroyMenu, DestroyWindow, GetCursorPos, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenuEx,
-    TranslateMessage, DispatchMessageW, GWLP_USERDATA, HICON, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SM_CXSMICON, SW_SHOWNORMAL,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL,
-    WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_USER, WM_WTSSESSION_CHANGE,
-    WNDCLASSEXW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    TranslateMessage, DispatchMessageW, GWLP_USERDATA, HICON, HMENU, MF_CHECKED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SM_CXSMICON,
+    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_USER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 use crate::autostart;
 use crate::config::{app_data_dir, ThemeMode};
 use crate::coordinator::Coordinator;
 use crate::get_current_exe_path;
+use crate::theme::{self, CursorSchemeList};
 use crate::time_util::{format_hh_mm_local, TzMode};
 use crate::win32::{from_wide_ptr, to_wide, trim_working_set};
 
@@ -48,6 +49,11 @@ const ID_TOGGLE_GPU: usize = 1007;
 const ID_TOGGLE_TOAST: usize = 1008;
 const ID_TOGGLE_AUTOSTART: usize = 1009;
 const ID_OPEN_DATA_DIR: usize = 1010;
+const ID_UPDATE_LOCATION: usize = 1013;
+const ID_TOGGLE_CURSORS: usize = 1014;
+const ID_CURSOR_LIGHT_BASE: usize = 2000;
+const ID_CURSOR_DARK_BASE: usize = 2500;
+const MAX_MENU_CURSOR_SCHEMES: usize = 450;
 const ID_EXIT: usize = 1099;
 
 static SUN_ICO: &[u8] = include_bytes!("../assets/sun.ico");
@@ -409,9 +415,84 @@ unsafe fn remove_tray_icon(st: &mut TrayWindowState) {
     }
 }
 
-unsafe fn append_menu_text(menu: windows_sys::Win32::UI::WindowsAndMessaging::HMENU, flags: u32, id: usize, text: &str) {
+unsafe fn append_menu_text(menu: HMENU, flags: u32, id: usize, text: &str) {
     let w = to_wide(text);
     AppendMenuW(menu, flags, id, w.as_ptr());
+}
+
+fn format_cursor_slot_label(prefix: &str, scheme: &str) -> String {
+    let trimmed = scheme.trim();
+    if trimmed.is_empty() {
+        return format!("{prefix}（未设置）");
+    }
+    const MAX_CHARS: usize = 22;
+    let count = trimmed.chars().count();
+    if count <= MAX_CHARS {
+        format!("{prefix}（{trimmed}）")
+    } else {
+        let short: String = trimmed.chars().take(MAX_CHARS - 1).collect();
+        format!("{prefix}（{short}…）")
+    }
+}
+
+unsafe fn append_cursor_group(
+    sub_menu: HMENU,
+    names: &[String],
+    selected_trimmed: &str,
+    id_base: usize,
+    items: &mut Vec<String>,
+) {
+    for name in names {
+        if items.len() >= MAX_MENU_CURSOR_SCHEMES {
+            break;
+        }
+        let id = id_base + items.len();
+        let checked = if !selected_trimmed.is_empty()
+            && name.eq_ignore_ascii_case(selected_trimmed)
+        {
+            MF_CHECKED
+        } else {
+            0
+        };
+        append_menu_text(sub_menu, MF_STRING | checked, id, name);
+        items.push(name.clone());
+    }
+}
+
+unsafe fn populate_cursor_scheme_submenu(
+    sub_menu: HMENU,
+    schemes: &CursorSchemeList,
+    selected: &str,
+    id_base: usize,
+) -> Vec<String> {
+    let mut items = Vec::new();
+    let selected_trimmed = selected.trim();
+
+    append_cursor_group(
+        sub_menu,
+        &schemes.custom,
+        selected_trimmed,
+        id_base,
+        &mut items,
+    );
+    if !schemes.custom.is_empty()
+        && !schemes.system.is_empty()
+        && items.len() < MAX_MENU_CURSOR_SCHEMES
+    {
+        AppendMenuW(sub_menu, MF_SEPARATOR, 0, null());
+    }
+    append_cursor_group(
+        sub_menu,
+        &schemes.system,
+        selected_trimmed,
+        id_base,
+        &mut items,
+    );
+
+    if items.is_empty() {
+        append_menu_text(sub_menu, MF_STRING | MF_GRAYED, 0, "未检测到系统光标方案");
+    }
+    items
 }
 
 unsafe fn show_context_menu(st: &TrayWindowState) {
@@ -421,16 +502,7 @@ unsafe fn show_context_menu(st: &TrayWindowState) {
         return;
     }
 
-    let display_sunrise = if snap.schedule.next_theme == ThemeMode::Light {
-        snap.schedule.next_transition_utc_ms
-    } else {
-        snap.schedule.today_sunrise_utc_ms
-    };
-    let display_sunset = if snap.schedule.next_theme == ThemeMode::Dark {
-        snap.schedule.next_transition_utc_ms
-    } else {
-        snap.schedule.today_sunset_utc_ms
-    };
+    let (display_sunrise, display_sunset) = snap.schedule.display_sun_times();
     let sunrise_str = format_hh_mm_local(display_sunrise, TzMode::Local);
     let sunset_str = format_hh_mm_local(display_sunset, TzMode::Local);
 
@@ -494,6 +566,65 @@ unsafe fn show_context_menu(st: &TrayWindowState) {
         ID_TOGGLE_AUTOSTART,
         "开机自启",
     );
+
+    let schemes = theme::list_cursor_schemes();
+    let cursor_menu = CreatePopupMenu();
+    let light_menu = CreatePopupMenu();
+    let dark_menu = CreatePopupMenu();
+    let mut light_items = Vec::new();
+    let mut dark_items = Vec::new();
+    if !cursor_menu.is_null() && !light_menu.is_null() && !dark_menu.is_null() {
+        append_menu_text(
+            cursor_menu,
+            MF_STRING | if snap.switch_cursors { MF_CHECKED } else { 0 },
+            ID_TOGGLE_CURSORS,
+            "启用随主题切换光标",
+        );
+        AppendMenuW(cursor_menu, MF_SEPARATOR, 0, null());
+        light_items = populate_cursor_scheme_submenu(
+            light_menu,
+            &schemes,
+            &snap.light_cursor_scheme,
+            ID_CURSOR_LIGHT_BASE,
+        );
+        dark_items = populate_cursor_scheme_submenu(
+            dark_menu,
+            &schemes,
+            &snap.dark_cursor_scheme,
+            ID_CURSOR_DARK_BASE,
+        );
+        append_menu_text(
+            cursor_menu,
+            MF_STRING | MF_POPUP,
+            light_menu as usize,
+            &format_cursor_slot_label("浅色方案", &snap.light_cursor_scheme),
+        );
+        append_menu_text(
+            cursor_menu,
+            MF_STRING | MF_POPUP,
+            dark_menu as usize,
+            &format_cursor_slot_label("深色方案", &snap.dark_cursor_scheme),
+        );
+        append_menu_text(
+            menu,
+            MF_STRING | MF_POPUP | if snap.switch_cursors { MF_CHECKED } else { 0 },
+            cursor_menu as usize,
+            "光标切换",
+        );
+    } else {
+        if !light_menu.is_null() {
+            DestroyMenu(light_menu);
+        }
+        if !dark_menu.is_null() {
+            DestroyMenu(dark_menu);
+        }
+        if !cursor_menu.is_null() {
+            DestroyMenu(cursor_menu);
+        }
+    }
+
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    append_menu_text(menu, MF_STRING, ID_UPDATE_LOCATION, "更新地理位置");
     append_menu_text(menu, MF_STRING, ID_OPEN_DATA_DIR, "打开配置目录");
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     append_menu_text(menu, MF_STRING, ID_EXIT, "退出");
@@ -520,6 +651,8 @@ unsafe fn show_context_menu(st: &TrayWindowState) {
         ID_TOGGLE_AUTOSTART => {
             autostart::set_autostart_enabled(&exe_path, !autostart_enabled);
         }
+        ID_TOGGLE_CURSORS => st.coordinator.toggle_cursors(),
+        ID_UPDATE_LOCATION => st.coordinator.refresh_location(),
         ID_OPEN_DATA_DIR => {
             let dir = app_data_dir();
             let _ = std::fs::create_dir_all(&dir);
@@ -537,6 +670,14 @@ unsafe fn show_context_menu(st: &TrayWindowState) {
         }
         ID_EXIT => {
             DestroyWindow(st.hwnd);
+        }
+        id if (ID_CURSOR_LIGHT_BASE..ID_CURSOR_LIGHT_BASE + light_items.len()).contains(&id) => {
+            let name = light_items[id - ID_CURSOR_LIGHT_BASE].clone();
+            st.coordinator.set_cursor_scheme(ThemeMode::Light, name);
+        }
+        id if (ID_CURSOR_DARK_BASE..ID_CURSOR_DARK_BASE + dark_items.len()).contains(&id) => {
+            let name = dark_items[id - ID_CURSOR_DARK_BASE].clone();
+            st.coordinator.set_cursor_scheme(ThemeMode::Dark, name);
         }
         _ => {}
     }
@@ -559,5 +700,19 @@ mod tests {
             assert!(!h.is_null());
             unsafe { DestroyIcon(h) };
         }
+    }
+
+    #[test]
+    fn cursor_slot_label_formats_and_truncates() {
+        assert_eq!(format_cursor_slot_label("浅色方案", ""), "浅色方案（未设置）");
+        assert_eq!(
+            format_cursor_slot_label("深色方案", "Windows Aero"),
+            "深色方案（Windows Aero）"
+        );
+        let long = format_cursor_slot_label(
+            "浅色方案",
+            "W11 Cursors Light HDPI default (small) by Jepri Creations",
+        );
+        assert!(long.ends_with("…）"));
     }
 }

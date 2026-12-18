@@ -22,6 +22,22 @@ pub struct SolarSchedule {
     pub today_sunset_utc_ms: i64,
 }
 
+impl SolarSchedule {
+    pub fn display_sun_times(&self) -> (i64, i64) {
+        let sunrise = if self.next_theme == ThemeMode::Light {
+            self.next_transition_utc_ms
+        } else {
+            self.today_sunrise_utc_ms
+        };
+        let sunset = if self.next_theme == ThemeMode::Dark {
+            self.next_transition_utc_ms
+        } else {
+            self.today_sunset_utc_ms
+        };
+        (sunrise, sunset)
+    }
+}
+
 pub fn calculate_sun_times(
     year: i32,
     month: u32,
