@@ -398,7 +398,9 @@ pub fn run_hidden_powershell_encoded(
         utf16_bytes.extend_from_slice(&u.to_le_bytes());
     }
     let encoded = base64_encode(&utf16_bytes);
-    let args = format!("-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}");
+    let args = format!(
+        "-NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand {encoded}"
+    );
     run_hidden_powershell(&args, timeout_ms, capture_stdout)
 }
 
